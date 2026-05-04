@@ -1,0 +1,10 @@
+services:
+  icloud-manager:
+    build: .
+    image: icloud-manager:latest
+    container_name: icloud-manager
+    restart: unless-stopped
+    ports:
+      - "3100:3100"
+    volumes:
+      - ./data:/data
