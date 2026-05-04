@@ -428,7 +428,6 @@ function cardHTML(a) {
         ${expiryBadgeHTML(a)}
       </div>
       ${chips.length ? `<div class="album-chips">${chips.join('')}</div>` : ''}
-      ${a.desc ? `<div class="album-desc">${esc(a.desc)}</div>` : ''}
       ${(a.tags||[]).length ? `<div class="album-tags">${a.tags.map(t=>`<span class="tag" onclick="setTagFilter('${esc(t)}')">${esc(t)}</span>`).join('')}</div>` : ''}
       <div class="album-actions">
         <button class="btn btn-primary btn-sm" onclick="openLink('${esc(a.link)}')">開啟</button>
