@@ -2,6 +2,26 @@ const express = require('express');
 const { chromium } = require('playwright');
 const fs = require('fs');
 const path = require('path');
+const https = require('https');
+const http = require('http');
+
+const THUMB_DIR = '/data/thumbs';
+fs.mkdirSync(THUMB_DIR, { recursive: true });
+
+function downloadFile(url, dest) {
+  return new Promise((resolve, reject) => {
+    const proto = url.startsWith('https') ? https : http;
+    const file = fs.createWriteStream(dest);
+    proto.get(url, res => {
+      if (res.statusCode === 301 || res.statusCode === 302) {
+        file.close();
+        return downloadFile(res.headers.location, dest).then(resolve).catch(reject);
+      }
+      res.pipe(file);
+      file.on('finish', () => { file.close(); resolve(); });
+    }).on('error', e => { fs.unlink(dest, () => {}); reject(e); });
+  });
+}
 
 const app = express();
 const DATA_FILE = '/data/albums.json';
@@ -65,12 +85,26 @@ app.put('/api/albums/:id', (req, res) => {
 app.delete('/api/albums/:id', (req, res) => {
   const albums = loadAlbums().filter(a => a.id !== req.params.id);
   saveAlbums(albums);
+  // 刪除縮圖
+  const thumbPath = path.join(THUMB_DIR, `${req.params.id}.jpg`);
+  if (fs.existsSync(thumbPath)) fs.unlinkSync(thumbPath);
   res.json({ ok: true });
+});
+
+// ── Thumbnail ─────────────────────────────────────────────────
+app.get('/api/thumb/:id', (req, res) => {
+  const p = path.join(THUMB_DIR, `${req.params.id}.jpg`);
+  if (fs.existsSync(p)) {
+    res.setHeader('Cache-Control', 'public, max-age=86400');
+    res.sendFile(p);
+  } else {
+    res.status(404).end();
+  }
 });
 
 // ── Scrape iCloud link ────────────────────────────────────────
 app.post('/api/scrape', async (req, res) => {
-  const { url } = req.body;
+  const { url, albumId } = req.body;
   if (!url || !url.includes('icloud.com')) {
     return res.status(400).json({ ok: false, error: 'invalid url' });
   }
@@ -85,6 +119,18 @@ app.post('/api/scrape', async (req, res) => {
       userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
       locale: 'zh-TW'
     });
+
+    // 攔截縮圖 URL
+    let thumbUrl = null;
+    context.on('response', async (response) => {
+      if (thumbUrl) return;
+      const u = response.url();
+      const ct = response.headers()['content-type'] || '';
+      if (u.includes('icloud-content.com') && (ct.includes('image') || u.match(/\.(jpg|jpeg|png|webp)/i))) {
+        thumbUrl = u;
+      }
+    });
+
     const page = await context.newPage();
 
     // share.icloud.com redirects to www.icloud.com/photos/#...
@@ -124,6 +170,19 @@ app.post('/api/scrape', async (req, res) => {
       info.rawText = text.slice(0, 300);
     } else {
       info.warning = 'iframe not found, page may not have loaded';
+    }
+
+    // 下載縮圖
+    if (thumbUrl && albumId) {
+      try {
+        const dest = path.join(THUMB_DIR, `${albumId}.jpg`);
+        await downloadFile(thumbUrl, dest);
+        info.hasThumb = true;
+      } catch (e) {
+        info.thumbError = e.message;
+      }
+    } else if (thumbUrl) {
+      info.thumbUrl = thumbUrl; // 新增時還沒有 id，回傳 URL 讓前端用
     }
 
     await browser.close();
